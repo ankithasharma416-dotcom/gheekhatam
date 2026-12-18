@@ -1,0 +1,16 @@
+{
+  "name": "gheekhatam",
+  "version": "1.0.0",
+  "description": "Gheekhatam - multiplayer 3D street racing",
+  "type": "module",
+  "scripts": {
+    "start": "node server.js", "online": "node online.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "three": "^0.187.0",
+    "ws": "^8.23.3"
+  }
+}

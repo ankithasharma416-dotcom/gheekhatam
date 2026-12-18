@@ -1,0 +1,9 @@
+# For a permanent link: push this folder to GitHub, then create a Blueprint on render.com.
+services:
+  - type: web
+    name: gheekhatam
+    runtime: node
+    plan: free
+    region: singapore
+    buildCommand: npm install
+    startCommand: npm start
