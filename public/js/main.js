@@ -210,25 +210,42 @@ $('copyBtn').onclick = async () => {
 };
 
 // ---------- input ----------
-const keys = new Set();
-addEventListener('keydown', (e) => {
-  if (!race || e.target.tagName === 'INPUT') return;
-  if (/^(Arrow|Space)/.test(e.code)) e.preventDefault();
-  keys.add(e.code);
-  if (e.code === 'KeyR' && !e.repeat && performance.now() > race.goAt) resetToTrack(race.me);
-  if (e.code === 'KeyM' && !e.repeat) toggleMute();
-});
-addEventListener('keyup', (e) => keys.delete(e.code));
-addEventListener('blur', () => keys.clear());
+const keys = new Set(); // held now
+const tapped = new Set(); // pressed since the last frame, so quick taps are never lost
 
-const down = (...codes) => codes.some((c) => keys.has(c));
-const readInput = () => ({
-  gas: down('KeyW', 'ArrowUp'),
-  brake: down('KeyS', 'ArrowDown'),
-  steer: (down('KeyA', 'ArrowLeft') ? 1 : 0) - (down('KeyD', 'ArrowRight') ? 1 : 0),
-  drift: down('Space'),
-  nitro: down('ShiftLeft', 'ShiftRight'),
-});
+// Some keyboards, remote desktops and embedded browsers leave e.code empty; fall back to e.key.
+const KEY_NAMES = { ' ': 'Space', Spacebar: 'Space', Up: 'ArrowUp', Down: 'ArrowDown', Left: 'ArrowLeft', Right: 'ArrowRight', Shift: 'ShiftLeft' };
+const keyName = (e) => e.code || KEY_NAMES[e.key] || (e.key?.length === 1 ? `Key${e.key.toUpperCase()}` : e.key);
+
+// Only a text box the player can see may keep keys for itself.
+const typing = (e) => e.target.matches?.('input, textarea') && e.target.offsetParent !== null;
+
+addEventListener('keydown', (e) => {
+  if (!race || typing(e)) return;
+  const name = keyName(e);
+  if (/^(Arrow|Space)/.test(name)) e.preventDefault();
+  keys.add(name);
+  tapped.add(name);
+  if (name === 'KeyR' && !e.repeat && performance.now() > race.goAt) resetToTrack(race.me);
+  if (name === 'KeyM' && !e.repeat) toggleMute();
+}, true);
+addEventListener('keyup', (e) => keys.delete(keyName(e)), true);
+addEventListener('blur', () => keys.clear());
+// Clicking the game takes keyboard focus back from anything else on the page.
+$('game').addEventListener('pointerdown', () => document.activeElement?.blur());
+
+const down = (...codes) => codes.some((c) => keys.has(c) || tapped.has(c));
+const readInput = () => {
+  const input = {
+    gas: down('KeyW', 'ArrowUp'),
+    brake: down('KeyS', 'ArrowDown'),
+    steer: (down('KeyA', 'ArrowLeft') ? 1 : 0) - (down('KeyD', 'ArrowRight') ? 1 : 0),
+    drift: down('Space'),
+    nitro: down('ShiftLeft', 'ShiftRight'),
+  };
+  tapped.clear();
+  return input;
+};
 
 // ---------- race ----------
 function startRace({ grid, laps, in: delay }) {
@@ -254,6 +271,8 @@ function startRace({ grid, laps, in: delay }) {
   };
   race.prev = { x: race.me.x, z: race.me.z, heading: race.me.heading };
   keys.clear();
+  tapped.clear();
+  document.activeElement?.blur(); // so no button or list keeps the arrow keys
   show(null);
   $('hud').classList.remove('hidden');
 }
