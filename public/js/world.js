@@ -17,7 +17,6 @@ const lambert = (color) => {
   if (!materials.has(color)) materials.set(color, new THREE.MeshLambertMaterial({ color }));
   return materials.get(color);
 };
-const flat = (color) => new THREE.MeshBasicMaterial({ color });
 
 const unitBox = new THREE.BoxGeometry(1, 1, 1);
 
@@ -80,24 +79,41 @@ function instanced(scene, geo, mat, items) {
   return mesh;
 }
 
-// Flat strip following the track between two sideways offsets.
-function ribbon(scene, a, b, y, color, stepFilter) {
+// Strip following the track between two sideways offsets: flat (at height y) or upright (from y to top).
+// UVs run across the strip (u) and along it in metres / repeat (v), for textures.
+function ribbon(scene, a, b, y, material, stepFilter, { top, repeat = 12 } = {}) {
   const pos = [];
+  const uv = [];
   for (let i = 0; i < SAMPLES; i++) {
     if (stepFilter && !stepFilter(i)) continue;
     const p = points[i];
     const q = points[wrap(i + 1)];
-    const v = (s, off) => [s.x + s.nx * off, y, s.z + s.nz * off];
-    pos.push(...v(p, a), ...v(q, a), ...v(p, b), ...v(p, b), ...v(q, a), ...v(q, b));
+    const v0 = (i * SPACING) / repeat;
+    const v1 = ((i + 1) * SPACING) / repeat;
+    if (top === undefined) {
+      const v = (s, off) => [s.x + s.nx * off, y, s.z + s.nz * off];
+      pos.push(...v(p, a), ...v(q, a), ...v(p, b), ...v(p, b), ...v(q, a), ...v(q, b));
+    } else {
+      const v = (s, h) => [s.x + s.nx * a, h, s.z + s.nz * a];
+      pos.push(...v(p, y), ...v(q, y), ...v(p, top), ...v(p, top), ...v(q, y), ...v(q, top));
+    }
+    uv.push(0, v0, 0, v1, 1, v0, 1, v0, 0, v1, 1, v1);
   }
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  scene.add(new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide })));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  geo.computeVertexNormals();
+  if (typeof material === 'number') material = new THREE.MeshStandardMaterial({ color: material, roughness: 0.7 });
+  material.side = THREE.DoubleSide;
+  const mesh = new THREE.Mesh(geo, material);
+  mesh.receiveShadow = true;
+  scene.add(mesh);
+  return mesh;
 }
 
 // Flat rectangle given in map coordinates.
-function area(scene, color, east0, east1, north0, north1, y) {
-  const m = new THREE.Mesh(new THREE.PlaneGeometry((east1 - east0) * SCALE, (north1 - north0) * SCALE), flat(color));
+function area(scene, color, east0, east1, north0, north1, y, material = lambert(color)) {
+  const m = new THREE.Mesh(new THREE.PlaneGeometry((east1 - east0) * SCALE, (north1 - north0) * SCALE), material);
   m.rotation.x = -Math.PI / 2;
   const c = toWorld((east0 + east1) / 2, (north0 + north1) / 2);
   m.position.set(c.x, y, c.z);
@@ -127,55 +143,225 @@ const beside = (index, off) => {
 const placeAt = (name) => places.find((p) => p.name === name).index;
 
 // ---------- sky, ground and water ----------
+// The sun sits low in the west, over the Arabian Sea (+x in the world).
+export const SUN_DIRECTION = new THREE.Vector3(1, 0.3, 0.32).normalize();
+
+// Cinematic sunset sky as an equirectangular picture: used for the background and for reflections.
+export function skyCanvas(width = 2048) {
+  const c = document.createElement('canvas');
+  c.width = width; c.height = width / 2;
+  const g = c.getContext('2d');
+  const W2 = c.width;
+  const H = c.height;
+  const grad = g.createLinearGradient(0, 0, 0, H);
+  grad.addColorStop(0, '#1d2740');
+  grad.addColorStop(0.22, '#3b3f5c');
+  grad.addColorStop(0.38, '#8a6a74');
+  grad.addColorStop(0.47, '#e59a6a');
+  grad.addColorStop(0.5, '#f6c48d');
+  grad.addColorStop(0.53, '#7d6a66');
+  grad.addColorStop(1, '#2b2a2e');
+  g.fillStyle = grad;
+  g.fillRect(0, 0, W2, H);
+
+  // Sun glow: three.js puts direction +x at the middle of the picture.
+  const sunU = (Math.atan2(SUN_DIRECTION.z, SUN_DIRECTION.x) / (2 * Math.PI) + 0.5) * W2;
+  const sunV = (0.5 - Math.asin(SUN_DIRECTION.y) / Math.PI) * H;
+  for (const [r, a] of [[W2 * 0.3, 0.35], [W2 * 0.1, 0.55], [W2 * 0.025, 0.9]]) {
+    const glow = g.createRadialGradient(sunU, sunV, 0, sunU, sunV, r);
+    glow.addColorStop(0, `rgba(255,214,150,${a})`);
+    glow.addColorStop(1, 'rgba(255,170,110,0)');
+    g.fillStyle = glow;
+    g.fillRect(0, 0, W2, H);
+  }
+  g.fillStyle = '#fff3d6';
+  g.beginPath();
+  g.arc(sunU, sunV, W2 * 0.006, 0, Math.PI * 2);
+  g.fill();
+
+  // Soft clouds, lit warm from below near the sun.
+  let s = 5;
+  const rnd = () => (s = (s * 16807) % 2147483647) / 2147483647;
+  for (let i = 0; i < 260; i++) {
+    const u = rnd() * W2;
+    const v = H * (0.12 + rnd() * rnd() * 0.36);
+    const rx = W2 * (0.02 + rnd() * 0.07);
+    const ry = rx * (0.12 + rnd() * 0.12);
+    const near = Math.max(0, 1 - Math.min(Math.abs(u - sunU), W2 - Math.abs(u - sunU)) / (W2 * 0.3));
+    const lit = Math.min(1, near * 0.9 + (v / H) * 0.6);
+    const cloud = g.createRadialGradient(u, v, 0, u, v, rx);
+    const tone = `${Math.round(70 + 170 * lit)},${Math.round(62 + 110 * lit)},${Math.round(80 + 60 * lit)}`;
+    cloud.addColorStop(0, `rgba(${tone},0.42)`);
+    cloud.addColorStop(1, `rgba(${tone},0)`);
+    g.save();
+    g.translate(u, v);
+    g.scale(1, ry / rx);
+    g.translate(-u, -v);
+    g.fillStyle = cloud;
+    g.fillRect(u - rx, v - rx, rx * 2, rx * 2);
+    g.restore();
+  }
+  return c;
+}
+
+export function skyTexture(width) {
+  const tex = new THREE.CanvasTexture(skyCanvas(width));
+  tex.mapping = THREE.EquirectangularReflectionMapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+// Pre-filtered sky for glossy paint and wet-looking asphalt.
+export function environment(renderer) {
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  const sky = skyTexture(512);
+  const env = pmrem.fromEquirectangular(sky).texture;
+  sky.dispose();
+  pmrem.dispose();
+  return env;
+}
+
 function sky(scene) {
-  scene.background = canvasTexture(4, 512, (g) => {
-    const grad = g.createLinearGradient(0, 0, 0, 512);
-    grad.addColorStop(0, '#27477f');
-    grad.addColorStop(0.3, '#7d79ab');
-    grad.addColorStop(0.46, '#ffb877');
-    grad.addColorStop(1, '#ffd9a0');
-    g.fillStyle = grad;
-    g.fillRect(0, 0, 4, 512);
+  scene.background = skyTexture(2048);
+  scene.fog = new THREE.Fog(0xc99079, 180, 900);
+  scene.add(new THREE.HemisphereLight(0xffe2c4, 0x3a3a30, 1.1));
+  const sun = new THREE.DirectionalLight(0xffc48a, 3.2);
+  sun.position.copy(SUN_DIRECTION).multiplyScalar(200);
+  // Shadows only near the player; main.js moves this box with the car.
+  sun.castShadow = true;
+  sun.shadow.mapSize.set(2048, 2048);
+  sun.shadow.camera.left = sun.shadow.camera.bottom = -45;
+  sun.shadow.camera.right = sun.shadow.camera.top = 45;
+  sun.shadow.camera.near = 1;
+  sun.shadow.camera.far = 500;
+  sun.shadow.bias = -0.0004;
+  sun.shadow.normalBias = 0.04;
+  scene.add(sun, sun.target);
+  return sun;
+}
+
+function noiseTexture(size, base, spots, repeat) {
+  const tex = canvasTexture(size, size, (g) => {
+    g.fillStyle = base;
+    g.fillRect(0, 0, size, size);
+    let s = 3;
+    const rnd = () => (s = (s * 16807) % 2147483647) / 2147483647;
+    for (let i = 0; i < size * size * 0.5; i++) {
+      g.fillStyle = spots[Math.floor(rnd() * spots.length)];
+      g.fillRect(rnd() * size, rnd() * size, 1 + rnd() * 1.5, 1 + rnd() * 1.5);
+    }
+    // A few darker patches, like repaired or damp asphalt.
+    for (let i = 0; i < 14; i++) {
+      const x = rnd() * size;
+      const y = rnd() * size;
+      const r = size * (0.05 + rnd() * 0.15);
+      const patch = g.createRadialGradient(x, y, 0, x, y, r);
+      patch.addColorStop(0, 'rgba(0,0,0,0.18)');
+      patch.addColorStop(1, 'rgba(0,0,0,0)');
+      g.fillStyle = patch;
+      g.fillRect(x - r, y - r, r * 2, r * 2);
+    }
   });
-  scene.fog = new THREE.Fog(0xf0b487, 220, 800);
-  scene.add(new THREE.HemisphereLight(0xfff0dd, 0x55603a, 1.9));
-  const sun = new THREE.DirectionalLight(0xffb366, 1.9);
-  sun.position.set(300, 120, 60); // low in the west, over the sea
-  scene.add(sun);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  if (repeat) tex.repeat.set(repeat, repeat);
+  return tex;
 }
 
 function land(scene) {
-  area(scene, 0x5e7a35, SEA_EDGE, 900, -900, 1300, -0.12);
-  area(scene, 0xd9bd85, SEA_EDGE, -378, -900, 1300, -0.09); // beach
-  area(scene, 0x2c6f8e, -1500, SEA_EDGE, -900, 1300, -0.1); // Arabian Sea
-  area(scene, 0xffe2c0, SEA_EDGE - 3, SEA_EDGE, -900, 1300, -0.07); // surf
-  area(scene, 0x3c7f8c, RIVER.east - RIVER.half, RIVER.east + RIVER.half, RIVER.from, RIVER.to, -0.06);
+  const grass = new THREE.MeshLambertMaterial({ map: noiseTexture(256, '#4d6a2c', ['#425d25', '#5b7a35', '#3a5220', '#6a7f3c'], 180) });
+  area(scene, 0, SEA_EDGE, 900, -900, 1300, -0.12, grass);
+  area(scene, 0xd2b07c, SEA_EDGE, -378, -900, 1300, -0.09); // beach
+  const sea = new THREE.MeshStandardMaterial({ color: 0x1d4f66, roughness: 0.12, metalness: 0.35 });
+  area(scene, 0, -1500, SEA_EDGE, -900, 1300, -0.1, sea); // Arabian Sea
+  area(scene, 0xf5e3c8, SEA_EDGE - 3, SEA_EDGE, -900, 1300, -0.07); // surf
+  area(scene, 0, RIVER.east - RIVER.half, RIVER.east + RIVER.half, RIVER.from, RIVER.to, -0.06,
+    new THREE.MeshStandardMaterial({ color: 0x2c5d63, roughness: 0.15, metalness: 0.3 }));
+}
+
+// The Western Ghats on the inland (east) horizon, in hazy blue layers.
+function ghats(scene) {
+  const layers = [[1500, 0x6d6f86, 150], [1750, 0x7f7c90, 210]];
+  for (const [radius, color, height] of layers) {
+    const pos = [];
+    const steps = 140;
+    const peak = (k) => height * (0.45 + 0.55 * Math.abs(Math.sin(k * 0.37) * Math.cos(k * 0.11 + radius)) + 0.15 * Math.sin(k * 1.7));
+    for (let k = 0; k < steps; k++) {
+      // Inland half only: angles facing -x (east).
+      const a0 = Math.PI * 0.5 + (k / steps) * Math.PI;
+      const a1 = Math.PI * 0.5 + ((k + 1) / steps) * Math.PI;
+      const p = (a, h) => [Math.cos(a) * radius + 200, h, Math.sin(a) * radius];
+      pos.push(...p(a0, -5), ...p(a1, -5), ...p(a0, peak(k)), ...p(a0, peak(k)), ...p(a1, -5), ...p(a1, peak(k + 1)));
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    scene.add(new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color, fog: false, side: THREE.DoubleSide })));
+  }
 }
 
 // ---------- road ----------
 function road(scene) {
-  ribbon(scene, -W - 2.5, W + 2.5, -0.02, 0xa65a3a); // red laterite soil shoulders
-  ribbon(scene, -W, W, 0, 0x45454c);
-  ribbon(scene, -0.35, -0.12, 0.02, 0xf2c230);
-  ribbon(scene, 0.12, 0.35, 0.02, 0xf2c230);
+  ribbon(scene, -W - 2.5, W + 2.5, -0.02, 0x8f4e34); // red laterite soil shoulders
+  const asphalt = new THREE.MeshStandardMaterial({
+    map: noiseTexture(512, '#3d3d42', ['#36363b', '#45454b', '#2f2f33', '#4c4b50', '#39393e']),
+    roughness: 0.62, metalness: 0.05, envMapIntensity: 0.9,
+  });
+  ribbon(scene, -W, W, 0, asphalt, null, { repeat: 22 });
+  const paint = new THREE.MeshStandardMaterial({ color: 0xe9e4d6, roughness: 0.5 });
+  const yellow = new THREE.MeshStandardMaterial({ color: 0xf0bd2c, roughness: 0.5 });
+  ribbon(scene, -0.35, -0.12, 0.02, yellow);
+  ribbon(scene, 0.12, 0.35, 0.02, yellow);
   for (const side of [-1, 1]) {
-    ribbon(scene, side * (W - 0.9), side * (W - 0.6), 0.02, 0xe8e8e8);
-    ribbon(scene, side * (W / 2 - 0.15), side * (W / 2 + 0.15), 0.02, 0xd8d8d8, (i) => i % 10 < 5);
+    ribbon(scene, side * (W - 0.9), side * (W - 0.6), 0.02, paint);
+    ribbon(scene, side * (W / 2 - 0.15), side * (W / 2 + 0.15), 0.02, paint, (i) => i % 10 < 5);
   }
 
-  // Black-and-yellow kerbs; railings on the bridge.
-  const kerbs = [];
+  // Concrete kerb, then a steel guardrail on posts; white railings on the bridge instead.
+  const onBridge = (i) => inRiver(points[i].x, points[i].z);
+  const concrete = new THREE.MeshStandardMaterial({ color: 0x9d9a93, roughness: 0.85 });
+  const steel = new THREE.MeshStandardMaterial({ color: 0xb9bec4, roughness: 0.32, metalness: 0.85 });
+  for (const side of [-1, 1]) {
+    ribbon(scene, side * (W + 0.1), side * (W + 0.1), 0, concrete, null, { top: 0.25 });
+    ribbon(scene, side * (W + 0.1), side * (W + 0.7), 0.25, concrete);
+    ribbon(scene, side * (W + 1.3), 0, 0.55, steel, (i) => !onBridge(i), { top: 0.9 });
+  }
+  const posts = [];
   const rails = [];
   for (let i = 0; i < SAMPLES; i += 2) {
     for (const side of [-1, 1]) {
-      const at = beside(i, side * (W + 0.5));
-      const bridge = inRiver(points[i].x, points[i].z);
-      kerbs.push({ x: at.x, y: 0.3, z: at.z, ry: at.ry, color: (i / 2) % 2 ? 0xf2c230 : 0x202020 });
+      const bridge = onBridge(i);
+      const at = beside(i, side * (W + (bridge ? 0.5 : 1.45)));
       if (bridge) rails.push({ x: at.x, y: 1.3, z: at.z, ry: at.ry });
+      else if (i % 4 === 0) posts.push({ x: at.x, y: 0.5, z: at.z, ry: at.ry });
     }
   }
-  instanced(scene, new THREE.BoxGeometry(0.6, 0.6, SPACING * 2.1), new THREE.MeshLambertMaterial(), kerbs);
+  instanced(scene, new THREE.BoxGeometry(0.16, 1, 0.16), new THREE.MeshStandardMaterial({ color: 0x5d6066, roughness: 0.5, metalness: 0.6 }), posts);
   instanced(scene, new THREE.BoxGeometry(0.4, 0.5, SPACING * 2.1), lambert(0xe9e4d8), rails);
+
+  // Yellow-and-black chevrons on the outside of tight bends.
+  const chevronTex = canvasTexture(128, 128, (g) => {
+    g.fillStyle = '#111';
+    g.fillRect(0, 0, 128, 128);
+    g.fillStyle = '#f2c230';
+    g.beginPath();
+    g.moveTo(34, 18); g.lineTo(66, 18); g.lineTo(100, 64); g.lineTo(66, 110); g.lineTo(34, 110); g.lineTo(68, 64);
+    g.closePath();
+    g.fill();
+  });
+  const chevrons = [];
+  for (let i = 0; i < SAMPLES; i += 9) {
+    const p = points[i];
+    const q = points[wrap(i + 12)];
+    const turn = Math.atan2(p.tx * q.tz - p.tz * q.tx, p.tx * q.tx + p.tz * q.tz); // + = left
+    if (Math.abs(turn) < 0.09) continue;
+    const side = turn > 0 ? -1 : 1; // the outside of the bend
+    const at = beside(i + 6, side * (W + 1.9));
+    if (onBridge(wrap(i + 6))) continue;
+    // Face oncoming drivers; mirror the arrow so it points into the bend.
+    chevrons.push({ x: at.x, y: 1.5, z: at.z, ry: at.ry + Math.PI, sx: turn > 0 ? -1 : 1 });
+  }
+  instanced(scene, new THREE.PlaneGeometry(1.1, 1.1), new THREE.MeshBasicMaterial({ map: chevronTex, side: THREE.DoubleSide }), chevrons);
+  const stems = chevrons.map((c) => ({ x: c.x, y: 0.5, z: c.z }));
+  instanced(scene, new THREE.BoxGeometry(0.1, 1, 0.1), lambert(0x444444), stems);
 
   // Electric poles
   const poles = [];
@@ -462,9 +648,11 @@ function gantries(scene) {
   }
 }
 
+// Builds everything and returns the sun, whose shadow box follows the player.
 export function buildWorld(scene) {
-  sky(scene);
+  const sun = sky(scene);
   land(scene);
+  ghats(scene);
   road(scene);
   // Landmarks first, so houses and palms can keep out of their way.
   const before = scene.children.length;
@@ -481,4 +669,5 @@ export function buildWorld(scene) {
   beach(scene);
   traffic(scene);
   gantries(scene);
+  return sun;
 }

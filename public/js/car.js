@@ -33,19 +33,34 @@ export const CARS = [
   },
 ];
 
-const shared = (color, extra) => new THREE.MeshLambertMaterial({ color, ...extra });
-const glass = new THREE.MeshPhongMaterial({ color: 0x1b2b45, shininess: 140, specular: 0x99aaff });
-const rubber = shared(0x121214);
-const chrome = new THREE.MeshPhongMaterial({ color: 0xc9ced8, shininess: 120 });
-const headlight = new THREE.MeshBasicMaterial({ color: 0xfff6cf });
-const taillight = new THREE.MeshBasicMaterial({ color: 0xff1f3d });
+// Physically based materials: they pick up the sunset sky as reflections.
+const glass = new THREE.MeshPhysicalMaterial({ color: 0x0b0f18, metalness: 0.9, roughness: 0.04, clearcoat: 1 });
+const rubber = new THREE.MeshStandardMaterial({ color: 0x141416, roughness: 0.9 });
+const chrome = new THREE.MeshStandardMaterial({ color: 0xd8dce2, metalness: 1, roughness: 0.18 });
+const headlight = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xfff1d0, emissiveIntensity: 2.2 });
+const taillight = new THREE.MeshStandardMaterial({ color: 0x300004, emissive: 0xff0414, emissiveIntensity: 1.7 });
+const plateBack = new THREE.MeshStandardMaterial({ color: 0x222222, roughness: 0.6 });
 const flame = new THREE.MeshBasicMaterial({ color: 0x4fd8ff, transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false });
-const shadow = new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.35, depthWrite: false });
+// Soft contact shadow right under the car (the sun adds the long shadow).
+const shadowTexture = (() => {
+  const c = document.createElement('canvas');
+  c.width = 64; c.height = 128;
+  const g = c.getContext('2d');
+  const grad = g.createRadialGradient(32, 64, 4, 32, 64, 60);
+  grad.addColorStop(0, 'rgba(0,0,0,0.75)');
+  grad.addColorStop(0.6, 'rgba(0,0,0,0.45)');
+  grad.addColorStop(1, 'rgba(0,0,0,0)');
+  g.fillStyle = grad;
+  g.setTransform(1, 0, 0, 2, 0, -64);
+  g.fillRect(0, 0, 64, 128);
+  return new THREE.CanvasTexture(c);
+})();
+const shadow = new THREE.MeshBasicMaterial({ map: shadowTexture, transparent: true, depthWrite: false });
 
 const unit = new THREE.BoxGeometry(1, 1, 1);
 const tyreGeo = new THREE.CylinderGeometry(1, 1, 1, 18).rotateZ(Math.PI / 2);
 const flameGeo = new THREE.ConeGeometry(0.2, 1.4, 8).rotateX(-Math.PI / 2).translate(0, 0, -0.7);
-const shadowGeo = new THREE.PlaneGeometry(2.6, 5).rotateX(-Math.PI / 2);
+const shadowGeo = new THREE.PlaneGeometry(3, 5.8).rotateX(-Math.PI / 2);
 
 // Side profile extruded across the car's width. Cached, as every race reuses them.
 const cache = new Map();
@@ -59,6 +74,30 @@ function profile(pts, width) {
     cache.set(key, geo);
   }
   return cache.get(key);
+}
+
+// A Mangaluru (KA 19) number plate, the same for a given car and colour.
+function numberPlate(model, colorIndex) {
+  const letters = 'ABCDEFGHJKMNPRSTUVWXYZ';
+  const n = model * 8 + colorIndex;
+  const text = `KA 19 ${letters[(n * 7) % letters.length]}${letters[(n * 13 + 5) % letters.length]} ${String(1000 + ((n * 2719) % 9000)).padStart(4, '0')}`;
+  const c = document.createElement('canvas');
+  c.width = 256; c.height = 64;
+  const g = c.getContext('2d');
+  g.fillStyle = '#f4f4ef';
+  g.fillRect(0, 0, 256, 64);
+  g.strokeStyle = '#111';
+  g.lineWidth = 4;
+  g.strokeRect(3, 3, 250, 58);
+  g.fillStyle = '#111';
+  g.font = 'bold 38px Bahnschrift, "DIN Alternate", Arial, sans-serif';
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  g.fillText(text, 128, 34, 236);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return new THREE.MeshStandardMaterial({ map: tex, roughness: 0.45 });
 }
 
 function nameTag(name) {
@@ -84,7 +123,10 @@ function nameTag(name) {
 export function createCar(model, colorIndex, name) {
   const spec = CARS[model] ?? CARS[0];
   const group = new THREE.Group();
-  const paint = new THREE.MeshPhongMaterial({ color: COLORS[colorIndex] ?? COLORS[0], shininess: 110, specular: 0x777777 });
+  const paint = new THREE.MeshPhysicalMaterial({
+    color: COLORS[colorIndex] ?? COLORS[0], metalness: 0.55, roughness: 0.32, clearcoat: 1, clearcoatRoughness: 0.06,
+  });
+  const plate = numberPlate(model, colorIndex);
   const add = (geo, mat, x = 0, y = 0, z = 0) => {
     const m = new THREE.Mesh(geo, mat);
     m.position.set(x, y, z);
@@ -112,6 +154,13 @@ export function createCar(model, colorIndex, name) {
     block(paint, 0.28, 0.16, 0.22, s * (spec.width / 2 + 0.14), spec.cabin[0][1] + 0.12, spec.cabin[1][0] - 0.2); // mirrors
     block(rubber, 0.08, 0.2, spec.axle * 1.3, s * (spec.width / 2), thar ? 0.7 : 0.45, 0); // side skirts
   }
+
+  // Full-width LED light bar and number plate at the back.
+  if (!thar) block(taillight, spec.width - 0.3, 0.08, 0.06, 0, 0.86, back - 0.01);
+  const plateY = thar ? 0.75 : 0.5;
+  block(plateBack, 0.98, 0.26, 0.03, 0, plateY, back - 0.005);
+  const plateFace = add(new THREE.PlaneGeometry(0.92, 0.22), plate, 0, plateY, back - 0.03);
+  plateFace.rotation.y = Math.PI;
 
   switch (spec.name) {
     case 'Ferrari 488':
@@ -169,12 +218,17 @@ export function createCar(model, colorIndex, name) {
   const flames = [-0.5, 0.5].map((x) => add(flameGeo, flame, x, 0.5, back));
   flames.forEach((f) => (f.visible = false));
   if (name) group.add(nameTag(name));
+  group.traverse((o) => {
+    if (o.isMesh && o.material !== shadow && o.material !== flame) o.castShadow = true;
+  });
 
   return {
     group,
     dispose() {
       group.removeFromParent();
       paint.dispose();
+      plate.map.dispose();
+      plate.dispose();
       group.traverse((o) => {
         if (o.isSprite) { o.material.map.dispose(); o.material.dispose(); }
       });

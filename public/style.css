@@ -1,67 +1,118 @@
+:root {
+  --font: Bahnschrift, "DIN Alternate", "D-DIN", "Barlow", "Segoe UI", system-ui, sans-serif;
+  --accent: #f29a2e;
+  --led: #ff2b3a;
+  --glass: rgba(14, 14, 16, 0.58);
+  --line: rgba(255, 255, 255, 0.14);
+  --text: #f4f2ee;
+  --muted: rgba(244, 242, 238, 0.62);
+}
 * { box-sizing: border-box; margin: 0; padding: 0; }
-html, body { width: 100%; height: 100%; overflow: hidden; background: #070914; color: #eef1ff;
-  font-family: "Segoe UI", system-ui, sans-serif; user-select: none; }
+html, body { width: 100%; height: 100%; overflow: hidden; background: #111; color: var(--text);
+  font-family: var(--font); user-select: none; }
 #game { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+/* Cinematic vignette over the 3D view. */
+#grade { position: fixed; inset: 0; pointer-events: none;
+  background: radial-gradient(ellipse 85% 75% at 50% 45%, transparent 55%, rgba(8, 6, 6, 0.55) 100%),
+    linear-gradient(180deg, rgba(20, 12, 10, 0.25), transparent 22%, transparent 70%, rgba(10, 8, 8, 0.45)); }
 .hidden { display: none !important; }
 
+/* ---------- screens ---------- */
 .screen { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center;
-  justify-content: safe center; gap: 10px; padding: 16px; overflow-y: auto;
-  background: radial-gradient(ellipse at center, rgba(7,9,20,.45), rgba(7,9,20,.88)); }
-h1 { font-size: clamp(36px, 8vw, 84px); font-style: italic; font-weight: 900; letter-spacing: 2px;
-  background: linear-gradient(90deg, #ffe066, #ff8c2b 45%, #19c3b4); -webkit-background-clip: text;
-  background-clip: text; color: transparent; padding-right: 10px;
-  filter: drop-shadow(0 4px 12px rgba(0, 0, 0, .55)); }
-.tag { opacity: .75; letter-spacing: 3px; text-transform: uppercase; font-size: 13px; text-align: center; }
-.panel { width: min(360px, 100%); display: flex; flex-direction: column; gap: 10px; padding: 22px;
-  background: rgba(16,20,42,.92); border: 1px solid #2d356b; border-radius: 14px; }
+  justify-content: safe center; gap: 12px; padding: 24px; overflow-y: auto;
+  background: linear-gradient(90deg, rgba(8, 8, 10, 0.1), rgba(8, 8, 10, 0.35)); }
+#menu { align-items: flex-end; padding-right: max(24px, 6vw); }
+
+.brand { position: absolute; top: 48px; left: 56px; }
+/* Wide italic wordmark, like a car badge. */
+h1 { font-size: clamp(34px, 6vw, 64px); font-weight: 700; font-style: italic; letter-spacing: 0.02em;
+  line-height: 1; color: #fff; transform: skewX(-12deg) scaleX(1.28); transform-origin: left;
+  text-shadow: 0 2px 18px rgba(0, 0, 0, 0.45); }
+.tag { margin-top: 10px; font-size: 13px; font-weight: 700; letter-spacing: 0.42em; text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.82); }
+.eyebrow { font-size: 12px; letter-spacing: 0.22em; text-transform: uppercase; color: var(--accent); font-weight: 700; }
+
+.panel { width: min(360px, 100%); display: flex; flex-direction: column; gap: 12px; padding: 24px;
+  background: var(--glass); border: 1px solid var(--line); border-radius: 4px;
+  backdrop-filter: blur(16px) saturate(1.2); -webkit-backdrop-filter: blur(16px) saturate(1.2);
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.35); }
 .panel.wide { width: min(460px, 100%); text-align: center; }
-label, .label, .or { font-size: 12px; text-transform: uppercase; letter-spacing: 2px; opacity: .7; }
+h2 { font-size: 22px; font-weight: 700; font-style: italic; letter-spacing: 0.08em; text-transform: uppercase; }
+label, .label, .or { font-size: 11px; text-transform: uppercase; letter-spacing: 0.24em; color: var(--muted); }
 .or { text-align: center; }
-input, select, button { font: inherit; border-radius: 8px; border: 1px solid #39437f; background: #0b0e22;
-  color: inherit; padding: 10px 14px; }
-input { width: 100%; min-width: 0; user-select: text; }
-#code { text-transform: uppercase; letter-spacing: 6px; text-align: center; }
-button { cursor: pointer; font-weight: 700; }
-button:hover { border-color: #8b97ff; }
-button.primary { background: linear-gradient(90deg, #ff7a18, #ff3d6e); border: 0; }
-button.link { background: none; border: 0; opacity: .6; }
+
+input, select, button { font: inherit; border-radius: 3px; border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.06); color: inherit; padding: 11px 14px; }
+input { width: 100%; min-width: 0; user-select: text; font-size: 16px; }
+input:focus, select:focus { outline: none; border-color: var(--accent); background: rgba(255, 255, 255, 0.1); }
+#code { text-transform: uppercase; letter-spacing: 0.4em; text-align: center; }
+button { cursor: pointer; font-weight: 700; letter-spacing: 0.06em; transition: border-color .15s, background .15s; }
+button:hover { border-color: rgba(255, 255, 255, 0.5); background: rgba(255, 255, 255, 0.12); }
+button.primary { background: var(--accent); color: #17110a; border: 0; text-transform: uppercase; letter-spacing: 0.16em; }
+button.primary:hover { background: #ffb04d; }
+button.link { background: none; border: 0; color: var(--muted); }
 .row { display: flex; gap: 8px; align-items: center; }
 .row.center { justify-content: center; }
-#preview { display: block; width: 100%; max-width: 320px; aspect-ratio: 32 / 15; margin: 0 auto; }
-#carInfo { flex: 1; text-align: center; display: flex; flex-direction: column; }
-#carInfo small { opacity: .7; }
-#swatches { margin-top: 8px; flex-wrap: wrap; }
-#swatches button { width: 24px; height: 24px; padding: 0; border-radius: 50%; border: 2px solid #39437f; }
-#swatches button.on { border-color: #fff; transform: scale(1.2); }
-#place { font-size: 14px; color: #ffd23f; font-weight: 700; }
-#error { color: #ff8b8b; min-height: 1.3em; font-size: 14px; }
-#roomCode { font-size: 42px; font-weight: 900; letter-spacing: 8px; color: #ffd23f; user-select: text; }
+#error { color: #ff8b7a; min-height: 1.3em; font-size: 14px; }
+#roomCode { font-size: 40px; font-weight: 700; font-style: italic; letter-spacing: 0.3em; color: #fff; user-select: text; }
 ul, ol { list-style: none; }
-#players li, #resultList li { display: flex; align-items: center; gap: 10px; padding: 8px 12px;
-  margin: 4px 0; background: #0b0e22; border-radius: 8px; text-align: left; }
-.dot { width: 14px; height: 14px; border-radius: 50%; flex: none; }
-.right { margin-left: auto; opacity: .8; font-size: 14px; }
+#players li, #resultList li { display: flex; align-items: center; gap: 10px; padding: 10px 12px;
+  margin: 4px 0; background: rgba(255, 255, 255, 0.05); border-left: 2px solid var(--accent); text-align: left; }
+.dot { width: 12px; height: 12px; border-radius: 50%; flex: none; box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.25); }
+.right { margin-left: auto; color: var(--muted); font-size: 14px; }
 
-#hud { position: fixed; inset: 0; pointer-events: none; text-shadow: 0 2px 6px #000; }
-#topLeft { position: absolute; top: 16px; left: 20px; }
-#position { font-size: 52px; font-weight: 900; font-style: italic; line-height: 1; }
-#lap, #timer { font-size: 20px; font-weight: 700; }
-#standings { position: absolute; top: 16px; right: 20px; font-weight: 700; font-size: 14px; }
-#standings li { display: flex; gap: 8px; align-items: center; margin-bottom: 4px; }
-#minimap { position: absolute; left: 16px; bottom: 34px; width: 180px; height: 180px;
-  background: rgba(7,9,20,.55); border-radius: 12px; }
-#dash { position: absolute; right: 24px; bottom: 34px; text-align: right; }
-#speed { font-size: 68px; font-weight: 900; font-style: italic; margin-right: 6px; }
-#nitro { width: 220px; height: 12px; background: #000a; border-radius: 6px; overflow: hidden; }
-#nitro i { display: block; height: 100%; width: 100%; transform-origin: left;
-  background: linear-gradient(90deg, #2bd9ff, #7c5cff); }
-#help { position: absolute; bottom: 8px; width: 100%; text-align: center; font-size: 12px; opacity: .65; }
-#banner { position: absolute; top: 28%; width: 100%; text-align: center; font-size: clamp(32px, 8vw, 90px);
-  font-weight: 900; font-style: italic; color: #ffd23f; }
+/* ---------- garage ---------- */
+#preview { display: block; width: 100%; max-width: 320px; aspect-ratio: 32 / 15; margin: 0 auto; }
+#carInfo { flex: 1; text-align: center; display: flex; flex-direction: column; gap: 2px; }
+#carInfo b { font-size: 18px; font-style: italic; letter-spacing: 0.04em; }
+#carInfo small { color: var(--muted); font-size: 12px; letter-spacing: 0.12em; text-transform: uppercase; }
+#prevCar, #nextCar { width: 38px; height: 38px; padding: 0; font-size: 20px; }
+#swatches { margin-top: 6px; flex-wrap: wrap; gap: 9px; }
+#swatches button { width: 20px; height: 20px; padding: 0; border-radius: 50%; border: 2px solid rgba(255, 255, 255, 0.25); }
+#swatches button.on { border-color: #fff; transform: scale(1.25); }
 
-@media (max-width: 700px) {
-  #minimap { width: 110px; height: 110px; }
-  #speed { font-size: 40px; }
-  #nitro { width: 130px; }
+/* ---------- keycaps ---------- */
+.keys { display: flex; flex-wrap: wrap; gap: 8px 22px; font-size: 14px; font-weight: 600; }
+.keys span { display: flex; align-items: center; gap: 5px; }
+kbd { font: inherit; font-size: 12px; font-weight: 700; min-width: 22px; height: 22px; padding: 0 5px;
+  display: inline-grid; place-items: center; border: 1.5px solid rgba(255, 255, 255, 0.85); border-radius: 3px;
+  margin-right: 1px; }
+#menu .keys { position: absolute; left: 56px; bottom: 48px; text-shadow: 0 1px 6px rgba(0, 0, 0, 0.6); }
+
+/* ---------- race HUD ---------- */
+#hud { position: fixed; inset: 0; pointer-events: none; text-shadow: 0 1px 8px rgba(0, 0, 0, 0.55); }
+#placeCard { position: absolute; top: 40px; left: 44px; }
+.region { display: flex; align-items: center; gap: 12px; font-size: 11px; font-weight: 700; letter-spacing: 0.22em;
+  text-transform: uppercase; color: rgba(255, 255, 255, 0.8); }
+.region i { width: 90px; height: 1px; background: rgba(255, 255, 255, 0.4); }
+.next { display: flex; align-items: baseline; gap: 10px; margin-top: 8px; font-size: 20px; font-weight: 600; }
+.diamond { width: 12px; height: 12px; border: 2px solid var(--accent); transform: rotate(45deg) translateY(-1px); }
+#nextDist { font-size: 14px; color: rgba(255, 255, 255, 0.75); margin-left: 14px; }
+#raceInfo { position: absolute; top: 108px; left: 44px; display: flex; gap: 26px; }
+#raceInfo div { display: flex; flex-direction: column; }
+#raceInfo small, #position small, #lap small { font-size: 10px; letter-spacing: 0.24em; color: var(--muted); font-weight: 700; }
+#raceInfo span { font-size: 24px; font-weight: 600; font-variant-numeric: tabular-nums; }
+#position small, #lap small { font-size: 15px; letter-spacing: 0; margin-left: 1px; }
+#notice { position: absolute; top: 170px; left: 44px; color: var(--accent); font-weight: 700; letter-spacing: 0.06em; }
+#standings { position: absolute; top: 40px; right: 44px; font-weight: 600; font-size: 14px; text-align: right; }
+#standings li { display: flex; gap: 8px; align-items: center; justify-content: flex-end; margin-bottom: 6px; }
+#minimap { position: absolute; left: 36px; bottom: 36px; width: 200px; height: 200px; border-radius: 50%;
+  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.35); }
+#speedo { position: absolute; right: 28px; bottom: 22px; width: 240px; height: 240px; }
+#help { position: absolute; bottom: 30px; left: 50%; transform: translateX(-50%); justify-content: center;
+  max-width: 54vw; transition: opacity 1.2s; }
+#help.faded { opacity: 0; }
+#banner { position: absolute; top: 26%; width: 100%; text-align: center; font-size: clamp(30px, 6vw, 72px);
+  font-weight: 700; font-style: italic; letter-spacing: 0.12em; color: #fff;
+  transform: skewX(-10deg); text-shadow: 0 4px 24px rgba(0, 0, 0, 0.55); }
+#banner.count { font-size: clamp(60px, 12vw, 150px); color: var(--accent); }
+
+@media (max-width: 760px) {
+  .brand { top: 20px; left: 22px; }
+  #menu { align-items: center; padding-top: 120px; padding-right: 24px; }
+  #menu .keys { display: none; }
+  #placeCard, #raceInfo, #notice { left: 18px; }
+  #minimap { width: 120px; height: 120px; left: 14px; bottom: 14px; }
+  #speedo { width: 160px; height: 160px; right: 8px; bottom: 8px; }
   #help { display: none; }
 }

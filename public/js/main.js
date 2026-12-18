@@ -1,6 +1,6 @@
 import * as THREE from 'three';
-import { points, placeName, LENGTH } from './track.js';
-import { buildWorld } from './world.js';
+import { points, places, placeName, LENGTH, SPACING } from './track.js';
+import { buildWorld, environment, SUN_DIRECTION } from './world.js';
 import { createCar, CARS, COLORS } from './car.js';
 import { createState, step, collide, resetToTrack, STEP } from './physics.js';
 import { initAudio, engineSound, beep, toggleMute } from './audio.js';
@@ -11,9 +11,22 @@ const $ = (id) => document.getElementById(id);
 const renderer = new THREE.WebGLRenderer({ canvas: $('game'), antialias: true, powerPreference: 'high-performance' });
 let pixelRatio = Math.min(devicePixelRatio, 1.5);
 renderer.setPixelRatio(pixelRatio);
+// Film-like colour response, soft shadows and sky reflections.
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.05;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 const scene = new THREE.Scene();
-const camera = new THREE.PerspectiveCamera(65, 1, 0.5, 900);
-buildWorld(scene);
+const camera = new THREE.PerspectiveCamera(65, 1, 0.5, 2600);
+const sun = buildWorld(scene);
+scene.environment = environment(renderer);
+scene.environmentIntensity = 0.85;
+
+// Keep the sun's shadow box centred on whatever the camera is looking at.
+function followSun(x, z) {
+  sun.target.position.set(x, 0, z);
+  sun.position.set(x, 0, z).addScaledVector(SUN_DIRECTION, 200);
+}
 
 function resize() {
   renderer.setSize(innerWidth, innerHeight, false);
@@ -47,9 +60,11 @@ let myColor = saved('gheekhatam-color', COLORS.length);
 const garage = new THREE.WebGLRenderer({ canvas: $('preview'), antialias: true, alpha: true });
 garage.setPixelRatio(Math.min(devicePixelRatio, 2));
 garage.setSize(320, 150, false);
+garage.toneMapping = THREE.ACESFilmicToneMapping;
 const garageScene = new THREE.Scene();
-garageScene.add(new THREE.HemisphereLight(0xffffff, 0x445066, 2.4));
-const lamp = new THREE.DirectionalLight(0xffffff, 1.6);
+garageScene.environment = environment(garage);
+garageScene.add(new THREE.HemisphereLight(0xffe6cc, 0x30303a, 0.8));
+const lamp = new THREE.DirectionalLight(0xffd2a0, 2.4);
 lamp.position.set(3, 5, 4);
 garageScene.add(lamp);
 const garageCamera = new THREE.PerspectiveCamera(32, 320 / 150, 0.5, 50);
@@ -377,11 +392,14 @@ function updateRace(now, dt) {
   const shake = me.boosting ? 0.06 : 0;
   camera.position.set(x - fx * 9.5 + (Math.random() - 0.5) * shake, 4 + (Math.random() - 0.5) * shake, z - fz * 9.5);
   camera.lookAt(x + fx * 6, 1.2, z + fz * 6);
+  followSun(x + fx * 20, z + fz * 20);
   const fov = 65 + Math.min(Math.abs(me.speed) / 90, 1) * 14 + (me.boosting ? 9 : 0);
   camera.fov += (fov - camera.fov) * (1 - Math.exp(-5 * dt));
   camera.updateProjectionMatrix();
 
   engineSound(me.speed, input.gas, me.boosting, true);
+  drawMinimap(x, z, race.camHeading);
+  drawSpeedo(me, dt);
 
   if (now - race.lastSend >= 33) {
     race.lastSend = now;
@@ -399,12 +417,15 @@ function updateHud(now) {
   const { me, laps } = race;
   const order = standings();
   const place = order.findIndex((p) => p.id === myId) + 1;
-  $('position').textContent = `${ordinal(place)} / ${order.length}`;
-  $('lap').textContent = `Lap ${Math.min(laps, Math.max(1, Math.floor(me.progress / LENGTH) + 1))} / ${laps}`;
+  $('position').innerHTML = `${place}<small>/${order.length}</small>`;
+  $('lap').innerHTML = `${Math.min(laps, Math.max(1, Math.floor(me.progress / LENGTH) + 1))}<small>/${laps}</small>`;
   $('timer').textContent = formatTime(race.time ?? now - race.goAt);
-  $('place').textContent = placeName(me.index);
-  $('speed').textContent = Math.round(Math.abs(me.speed) * 3.6);
-  $('nitro').firstElementChild.style.transform = `scaleX(${me.nitro})`;
+  const here = placeName(me.index);
+  const next = nextPlace(me.index, here);
+  $('place').textContent = here;
+  $('nextPlace').textContent = next.name;
+  const metres = next.gap * SPACING;
+  $('nextDist').textContent = metres < 1000 ? `${Math.round(metres / 10) * 10} m` : `${(metres / 1000).toFixed(1)} km`;
   $('standings').replaceChildren(...order.map((p, i) => listItem(p.color, `${i + 1}. ${p.name}`)));
 
   let banner = '';
@@ -417,38 +438,184 @@ function updateHud(now) {
   } else if (Math.sin(me.heading) * p.tx + Math.cos(me.heading) * p.tz < -0.3 && me.speed > 5) banner = 'WRONG WAY';
   else if (race.endsAt) banner = '';
   $('banner').textContent = banner;
-  if (race.endsAt && wait < -900) {
-    $('timer').textContent += `  ·  race ends in ${Math.max(0, Math.ceil((race.endsAt - now) / 1000))}s`;
-  }
-  drawMinimap();
+  $('banner').classList.toggle('count', wait > 0 && wait <= 3000);
+  $('notice').textContent = race.endsAt && wait < -900
+    ? `Race ends in ${Math.max(0, Math.ceil((race.endsAt - now) / 1000))}s` : '';
+  // Key hints fade out once the race is well under way.
+  $('help').classList.toggle('faded', now - race.goAt > 12000);
 }
 
-// ---------- minimap ----------
-const mapCtx = $('minimap').getContext('2d');
-const xs = points.map((p) => p.x);
-const zs = points.map((p) => p.z);
-const bounds = { minX: Math.min(...xs), maxX: Math.max(...xs), minZ: Math.min(...zs), maxZ: Math.max(...zs) };
-const mapScale = 176 / Math.max(bounds.maxX - bounds.minX, bounds.maxZ - bounds.minZ);
-// Both axes are flipped so the map matches the view when heading up the start straight.
-const mapX = (x) => 100 - (x - (bounds.minX + bounds.maxX) / 2) * mapScale;
-const mapY = (z) => 100 - (z - (bounds.minZ + bounds.maxZ) / 2) * mapScale;
+// The next named stretch of road ahead, and how many samples away it starts.
+function nextPlace(index, here) {
+  let best = null;
+  for (const p of places) {
+    if (p.name === here) continue;
+    const gap = (p.index - index + points.length) % points.length;
+    if (!best || gap < best.gap) best = { name: p.name, gap };
+  }
+  return best;
+}
 
-function drawMinimap() {
-  mapCtx.clearRect(0, 0, 200, 200);
-  mapCtx.beginPath();
-  points.forEach((p, i) => (i % 8 ? null : mapCtx.lineTo(mapX(p.x), mapY(p.z))));
-  mapCtx.closePath();
-  mapCtx.strokeStyle = '#8b93c9';
-  mapCtx.lineWidth = 5;
-  mapCtx.stroke();
-  const dot = (c, color, r) => {
-    mapCtx.beginPath();
-    mapCtx.arc(mapX(c.x), mapY(c.z), r, 0, Math.PI * 2);
-    mapCtx.fillStyle = COLORS[color];
-    mapCtx.fill();
-  };
-  for (const r of race.remotes.values()) dot(r, r.color, 4);
-  dot(race.me, race.color, 6);
+// ---------- minimap: round, turning with the car ----------
+const mapCtx = $('minimap').getContext('2d');
+const MAP_SCALE = 0.22; // screen pixels per metre
+const SEA_X = 415 * 1.3; // world x where the Arabian Sea begins (see world.js)
+
+function drawMinimap(cx, cz, heading) {
+  const g = mapCtx;
+  const fx = Math.sin(heading);
+  const fz = Math.cos(heading);
+  const k = 2 * MAP_SCALE; // the canvas is drawn at twice its shown size
+  // World → screen with the car's direction pointing up.
+  const ta = -k * fz;
+  const tb = -k * fx;
+  const tc = k * fx;
+  const td = -k * fz;
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  g.clearRect(0, 0, 400, 400);
+  g.save();
+  g.beginPath();
+  g.arc(200, 200, 194, 0, Math.PI * 2);
+  g.clip();
+  g.fillStyle = 'rgba(38, 40, 36, 0.86)';
+  g.fillRect(0, 0, 400, 400);
+  g.setTransform(ta, tb, tc, td, 200 - (ta * cx + tc * cz), 200 - (tb * cx + td * cz));
+  g.fillStyle = '#6b604c';
+  g.fillRect(SEA_X - 48, -5000, 48, 10000);
+  g.fillStyle = '#2b5872';
+  g.fillRect(SEA_X, -5000, 5000, 10000);
+  g.fillRect(-(-235 + 42) * 1.3, -520 * 1.3, 84 * 1.3, 1080 * 1.3); // Gurupura river
+  g.beginPath();
+  for (let i = 0; i < points.length; i += 4) g.lineTo(points[i].x, points[i].z);
+  g.closePath();
+  g.lineJoin = 'round';
+  g.strokeStyle = 'rgba(0,0,0,0.55)';
+  g.lineWidth = 9 / MAP_SCALE;
+  g.stroke();
+  g.strokeStyle = '#f29a2e';
+  g.lineWidth = 5 / MAP_SCALE;
+  g.stroke();
+  for (const r of race.remotes.values()) {
+    g.beginPath();
+    g.arc(r.x, r.z, 5 / MAP_SCALE, 0, Math.PI * 2);
+    g.fillStyle = COLORS[r.color];
+    g.fill();
+    g.lineWidth = 1.5 / MAP_SCALE;
+    g.strokeStyle = '#fff';
+    g.stroke();
+  }
+  g.restore();
+  g.setTransform(2, 0, 0, 2, 0, 0);
+  // Rim, north marker and the player's arrow.
+  g.beginPath();
+  g.arc(100, 100, 97, 0, Math.PI * 2);
+  g.strokeStyle = 'rgba(255,255,255,0.35)';
+  g.lineWidth = 1.5;
+  g.stroke();
+  const nx = 100 + fx * 86;
+  const ny = 100 - fz * 86;
+  g.beginPath();
+  g.arc(nx, ny, 9, 0, Math.PI * 2);
+  g.fillStyle = 'rgba(15,15,17,0.9)';
+  g.fill();
+  g.fillStyle = '#fff';
+  g.font = '700 11px Bahnschrift, "Segoe UI", sans-serif';
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  g.fillText('N', nx, ny + 0.5);
+  g.beginPath();
+  g.moveTo(100, 89); g.lineTo(108, 109); g.lineTo(100, 104); g.lineTo(92, 109);
+  g.closePath();
+  g.shadowColor = 'rgba(0,0,0,0.6)';
+  g.shadowBlur = 4;
+  g.fillStyle = '#fff';
+  g.fill();
+  g.shadowBlur = 0;
+}
+
+// ---------- speedometer dial ----------
+const dial = $('speedo').getContext('2d');
+const DIAL_START = Math.PI * 0.75;
+const DIAL_SWEEP = Math.PI * 1.5;
+let shownRpm = 1;
+
+function drawSpeedo(me, dt) {
+  const g = dial;
+  const v = Math.abs(me.speed);
+  // Same fake five-speed gearbox as the engine sound.
+  const s = Math.min(v / 90, 1) * 5;
+  const gearIndex = Math.min(Math.floor(s), 4);
+  const reverse = me.speed < -0.5;
+  const rpm = reverse ? 1.2 + Math.min(v / 14, 1) * 4 : v < 0.5 ? 1 : 1.3 + (s - gearIndex) * 5.6;
+  shownRpm += (rpm - shownRpm) * Math.min(1, dt * 12);
+  const gear = reverse ? 'R' : String(gearIndex + 1);
+
+  g.setTransform(2, 0, 0, 2, 0, 0);
+  g.clearRect(0, 0, 240, 240);
+  const cx = 120;
+  const cy = 120;
+  const R = 96;
+  const back = g.createRadialGradient(cx, cy, 20, cx, cy, R + 14);
+  back.addColorStop(0, 'rgba(12,12,14,0.55)');
+  back.addColorStop(1, 'rgba(12,12,14,0.15)');
+  g.fillStyle = back;
+  g.beginPath();
+  g.arc(cx, cy, R + 14, 0, Math.PI * 2);
+  g.fill();
+
+  // Rev band, then ticks and numbers 0-8 (x1000 rpm), red from 7.
+  g.lineCap = 'round';
+  g.beginPath();
+  g.arc(cx, cy, R + 4, DIAL_START, DIAL_START + DIAL_SWEEP * Math.min(shownRpm / 8, 1));
+  g.strokeStyle = shownRpm > 7 ? '#ff4b3e' : '#f29a2e';
+  g.lineWidth = 4;
+  g.stroke();
+  g.lineCap = 'butt';
+  g.font = '600 15px Bahnschrift, "Segoe UI", sans-serif';
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  for (let i = 0; i <= 16; i++) {
+    const a = DIAL_START + (DIAL_SWEEP * i) / 16;
+    const major = i % 2 === 0;
+    const red = i >= 14;
+    const inner = R - (major ? 13 : 7);
+    g.beginPath();
+    g.moveTo(cx + Math.cos(a) * inner, cy + Math.sin(a) * inner);
+    g.lineTo(cx + Math.cos(a) * R, cy + Math.sin(a) * R);
+    g.strokeStyle = red ? '#ff4b3e' : 'rgba(255,255,255,0.85)';
+    g.lineWidth = major ? 2.5 : 1.2;
+    g.stroke();
+    if (major) {
+      g.fillStyle = red ? '#ff4b3e' : '#f2f2f2';
+      g.fillText(String(i / 2), cx + Math.cos(a) * (R - 26), cy + Math.sin(a) * (R - 26));
+    }
+  }
+
+  // Nitro as a thin inner arc.
+  g.beginPath();
+  g.arc(cx, cy, R - 40, DIAL_START, DIAL_START + DIAL_SWEEP);
+  g.strokeStyle = 'rgba(255,255,255,0.12)';
+  g.lineWidth = 3;
+  g.stroke();
+  g.beginPath();
+  g.arc(cx, cy, R - 40, DIAL_START, DIAL_START + DIAL_SWEEP * me.nitro);
+  g.strokeStyle = me.boosting ? '#7fe8ff' : '#2bb8e8';
+  g.stroke();
+
+  // Gear box, speed and unit.
+  g.strokeStyle = 'rgba(255,255,255,0.9)';
+  g.lineWidth = 1.5;
+  g.strokeRect(cx - 11, cy - 54, 22, 22);
+  g.fillStyle = '#fff';
+  g.font = '700 15px Bahnschrift, "Segoe UI", sans-serif';
+  g.fillText(gear, cx, cy - 42.5);
+  g.font = '300 58px Bahnschrift, "Segoe UI", sans-serif';
+  g.fillText(String(Math.round(v * 3.6)), cx, cy + 2);
+  g.font = '600 12px Bahnschrift, "Segoe UI", sans-serif';
+  g.fillText('KM/H', cx, cy + 36);
+  g.fillStyle = me.boosting ? '#7fe8ff' : 'rgba(255,255,255,0.6)';
+  g.font = '600 11px Bahnschrift, "Segoe UI", sans-serif';
+  g.fillText('NITRO', cx, cy + 80);
 }
 
 // ---------- main loop ----------
@@ -476,11 +643,13 @@ renderer.setAnimationLoop(() => {
   if (race) updateRace(now, dt);
   else {
     // Slow fly-around behind the menus.
-    orbit = (orbit + dt * 18) % points.length;
+    // Low, drone-like glide along the road behind the menus.
+    orbit = (orbit + dt * 7) % points.length;
     const a = points[Math.floor(orbit)];
-    const b = points[(Math.floor(orbit) + 60) % points.length];
-    camera.position.lerp(new THREE.Vector3(a.x, 22, a.z), 1 - Math.exp(-2 * dt));
-    camera.lookAt(b.x, 0, b.z);
+    const b = points[(Math.floor(orbit) + 45) % points.length];
+    camera.position.lerp(new THREE.Vector3(a.x + a.nx * 5, 5.5, a.z + a.nz * 5), 1 - Math.exp(-2 * dt));
+    camera.lookAt(b.x, 2, b.z);
+    followSun(camera.position.x, camera.position.z);
   }
   renderer.render(scene, camera);
 
